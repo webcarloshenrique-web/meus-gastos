@@ -49,8 +49,25 @@ fun parseCents(s: String): Long? {
 object Bus {
     val tick = mutableIntStateOf(0)
     private val handler = Handler(Looper.getMainLooper())
+    /** Muda a cada sincronização (para a tela de Ajustes mostrar o horário e os erros). */
+    val sync = mutableIntStateOf(0)
+    @Volatile
+    var app: Context? = null
+
     fun bump() {
         handler.post { tick.intValue = tick.intValue + 1 }
+        app?.let { Sync.pedir(it) }
+    }
+
+    /** Terminou de sincronizar. [mudou] = chegaram novidades do computador. */
+    fun sincronizou(mudou: Boolean) {
+        handler.post {
+            if (mudou) {
+                app?.let { Cats.load(Db.get(it)) }
+                tick.intValue = tick.intValue + 1
+            }
+            sync.intValue = sync.intValue + 1
+        }
     }
 }
 

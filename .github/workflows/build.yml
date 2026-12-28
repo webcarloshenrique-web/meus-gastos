@@ -3,6 +3,8 @@ name: Gerar APK
 on:
   push:
     branches: [ main, master ]
+    # A pasta docs é o app do computador: mudar só ela não gera versão nova do celular.
+    paths-ignore: [ "docs/**" ]
   workflow_dispatch:
 
 permissions:

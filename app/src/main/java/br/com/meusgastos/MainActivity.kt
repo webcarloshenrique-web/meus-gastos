@@ -152,6 +152,7 @@ fun App(start: Screen) {
     BackHandler(enabled = !drawer.isOpen && screen != Screen.HOME) { screen = Screen.HOME }
 
     UpdateDialogHost()
+    SyncAoVivo()
 
     ModalNavigationDrawer(
         drawerState = drawer,

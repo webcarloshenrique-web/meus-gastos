@@ -79,10 +79,10 @@ data class Sugestao(val merchant: String, val category: String?, val pay: String
 data class LogEntry(val id: Long, val pkg: String, val text: String, val dateMs: Long, val parsed: Boolean)
 
 /**
- * Banco de dados local (fica só no celular).
+ * Banco de dados local do celular. Só sai daqui se você ligar a sincronização (ver Sync.kt).
  * Regra de segurança: só apaga um gasto quando VOCÊ toca em "Apagar".
  */
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", null, 7) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", null, 8) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -102,6 +102,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", 
         createV5(db)
         createV6(db)
         createV7(db)
+        createV8(db)
     }
 
     /** Atualização da versão 1 para a 2: nada é apagado, só são adicionadas colunas e tabelas. */
@@ -121,6 +122,16 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", 
         if (oldVersion < 5) createV5(db)
         if (oldVersion < 6) createV6(db)
         if (oldVersion < 7) createV7(db)
+        if (oldVersion < 8) createV8(db)
+    }
+
+    /** Sincronização: código de cada item na nuvem e como ele estava na última vez (ver Sync.kt). */
+    private fun createV8(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS sync_ids (tipo TEXT NOT NULL, lid INTEGER NOT NULL, sid TEXT NOT NULL, " +
+                "foto TEXT NOT NULL DEFAULT '', visto TEXT NOT NULL DEFAULT '', PRIMARY KEY (tipo, lid))"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS sync_sid ON sync_ids (sid)")
     }
 
     /** Mês de referência das entradas (o salário de novembro pode pagar outubro). */
@@ -697,6 +708,6 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", 
         private var inst: Db? = null
 
         fun get(ctx: Context): Db =
-            inst ?: synchronized(this) { inst ?: Db(ctx.applicationContext).also { inst = it } }
+            inst ?: synchronized(this) { inst ?: Db(ctx.applicationContext).also { inst = it; Bus.app = ctx.applicationContext } }
     }
 }
