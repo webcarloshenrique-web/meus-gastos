@@ -6,6 +6,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Base64
 
 /**
  * Conversa com o Firebase (login e banco de dados) direto pela internet, sem bibliotecas extras.
@@ -17,8 +18,12 @@ object NuvemConfig {
 
     // Endereços (trocados só nos testes)
     var auth = "https://identitytoolkit.googleapis.com/v1"
+    var authV2 = "https://identitytoolkit.googleapis.com/v2"
     var token = "https://securetoken.googleapis.com/v1"
     var firestore = "https://firestore.googleapis.com/v1"
+
+    /** Exige o código do autenticador. As regras do banco (docs/firestore.rules) exigem o mesmo no servidor. */
+    const val MFA = true
 
     val pronto: Boolean get() = apiKey.isNotBlank() && projeto.isNotBlank()
 }
@@ -28,26 +33,67 @@ class NuvemErro(val http: Int, val codigo: String) : IOException("$http $codigo"
     /** O login não vale mais (senha trocada, conta apagada): é preciso entrar de novo. */
     val loginInvalido: Boolean
         get() = codigo.startsWith("TOKEN_EXPIRED") || codigo.startsWith("INVALID_REFRESH_TOKEN") ||
-            codigo.startsWith("USER_NOT_FOUND") || codigo.startsWith("USER_DISABLED")
+            codigo.startsWith("USER_NOT_FOUND") || codigo.startsWith("USER_DISABLED") || codigo == SEM_CODIGO
+
+    /** O pedido demorou demais: é preciso recomeçar a entrada pela senha. */
+    val recomecar: Boolean
+        get() = codigo.startsWith("INVALID_MFA_PENDING_CREDENTIAL") || codigo.startsWith("TOTP_CHALLENGE_TIMEOUT") ||
+            codigo.startsWith("SESSION_EXPIRED") || codigo.startsWith("CREDENTIAL_TOO_OLD") || codigo.startsWith("INVALID_ID_TOKEN")
 
     fun amigavel(): String = when {
-        codigo.startsWith("EMAIL_EXISTS") -> "Já existe uma conta com esse e-mail. Toque em Entrar."
+        codigo.startsWith("EMAIL_EXISTS") -> "Não foi possível criar a conta. Se ela já existe, toque em Entrar."
         codigo.startsWith("INVALID_LOGIN_CREDENTIALS") || codigo.startsWith("INVALID_PASSWORD") ||
             codigo.startsWith("EMAIL_NOT_FOUND") -> "E-mail ou senha incorretos."
-        codigo.startsWith("WEAK_PASSWORD") -> "A senha precisa ter pelo menos 6 caracteres."
+        codigo.startsWith("WEAK_PASSWORD") || codigo.startsWith("PASSWORD_DOES_NOT_MEET") -> "Essa senha é fraca demais."
+        codigo.startsWith("INVALID_CODE") -> "Código errado. Confira os 6 números e se o relógio do celular está no automático."
+        codigo.startsWith("ADMIN_ONLY") -> "Este app não está aceitando contas novas."
+        codigo.startsWith("UNVERIFIED_EMAIL") -> "Confirme seu e-mail primeiro."
+        codigo == SEM_CODIGO -> "Reforçamos a segurança. Entre de novo para ativar a verificação em duas etapas."
+        recomecar -> "O tempo acabou. Entre de novo."
         codigo.startsWith("INVALID_EMAIL") -> "Esse e-mail não é válido."
         codigo.startsWith("TOO_MANY_ATTEMPTS") -> "Muitas tentativas. Espere alguns minutos."
         codigo.startsWith("OPERATION_NOT_ALLOWED") || codigo.startsWith("CONFIGURATION_NOT_FOUND") ->
-            "Falta ativar o login por e-mail e senha no Firebase."
+            "Falta ativar esse tipo de login no Firebase."
         loginInvalido -> "Entre de novo na sua conta."
         http == 403 -> "O Firebase recusou o acesso. Confira as regras do Firestore."
         http == 429 -> "Limite diário do Firebase atingido. Volta a funcionar amanhã."
         else -> "Erro do servidor ($http)."
     }
+
+    companion object {
+        /** A entrada guardada foi feita só com a senha, sem o código do autenticador. */
+        const val SEM_CODIGO = "SEM_SEGUNDO_FATOR"
+    }
 }
 
 object Nuvem {
-    data class Conta(val uid: String, val email: String, val refresh: String, val idToken: String, val expiraMs: Long)
+    data class Conta(val uid: String, val email: String, val refresh: String, val idToken: String, val expiraMs: Long) {
+        /** Entrou com a senha e também com o código do autenticador? (está escrito no próprio token) */
+        val comCodigo: Boolean get() = dadosDoToken(idToken).optJSONObject("firebase")?.has("sign_in_second_factor") == true
+    }
+
+    /** A conta tem verificação em duas etapas: falta o código. */
+    class PedeCodigo(val pendente: String, val fator: String)
+
+    /** Resposta da senha certa: a conta aberta ou o pedido do código. */
+    class Entrada(val conta: Conta?, val pede: PedeCodigo?)
+
+    class Perfil(val email: String, val confirmado: Boolean, val temFator: Boolean)
+
+    /** Ativação do autenticador: a chave vai para o app autenticador e a sessão volta para o Firebase. */
+    class Ativacao(val chave: String, val sessao: String)
+
+    private fun dadosDoToken(t: String): JSONObject = try {
+        JSONObject(String(Base64.getUrlDecoder().decode(t.split('.')[1]), Charsets.UTF_8))
+    } catch (_: Exception) {
+        JSONObject()
+    }
+
+    private fun conta(r: JSONObject): Conta {
+        val id = r.getString("idToken")
+        val d = dadosDoToken(id)
+        return Conta(d.getString("user_id"), d.optString("email"), r.getString("refreshToken"), id, d.getLong("exp") * 1000)
+    }
 
     private fun chamar(url: String, corpo: String, tipo: String, token: String? = null): String {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -57,6 +103,7 @@ object Nuvem {
             c.readTimeout = 30_000
             c.doOutput = true
             c.setRequestProperty("Content-Type", tipo)
+            c.setRequestProperty("X-Firebase-Locale", "pt-BR")
             if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
             c.outputStream.use { it.write(corpo.toByteArray(Charsets.UTF_8)) }
             val code = c.responseCode
@@ -81,19 +128,54 @@ object Nuvem {
 
     // ---------- Login ----------
 
-    fun entrar(email: String, senha: String, criar: Boolean): Conta {
-        val op = if (criar) "signUp" else "signInWithPassword"
-        val r = JSONObject(
-            json(
-                "${NuvemConfig.auth}/accounts:$op?key=${NuvemConfig.apiKey}",
-                JSONObject().put("email", email).put("password", senha).put("returnSecureToken", true)
-            )
-        )
-        return Conta(
-            r.getString("localId"), r.optString("email", email), r.getString("refreshToken"), r.getString("idToken"),
-            System.currentTimeMillis() + r.getString("expiresIn").toLong() * 1000,
-        )
+    private fun v1(op: String, corpo: JSONObject) = JSONObject(json("${NuvemConfig.auth}/accounts:$op?key=${NuvemConfig.apiKey}", corpo))
+    private fun v2(op: String, corpo: JSONObject) = JSONObject(json("${NuvemConfig.authV2}/accounts/$op?key=${NuvemConfig.apiKey}", corpo))
+    private fun login(email: String, senha: String) = JSONObject().put("email", email).put("password", senha).put("returnSecureToken", true)
+
+    fun entrar(email: String, senha: String): Entrada {
+        val r = v1("signInWithPassword", login(email, senha))
+        val pendente = r.optString("mfaPendingCredential")
+        if (pendente.isBlank()) return Entrada(conta(r), null)
+        val fatores = r.optJSONArray("mfaInfo") ?: JSONArray()
+        val totp = (0 until fatores.length()).map { fatores.getJSONObject(it) }.firstOrNull { it.has("totpInfo") }
+            ?: throw NuvemErro(400, "MFA_ENROLLMENT_NOT_FOUND")
+        return Entrada(null, PedeCodigo(pendente, totp.getString("mfaEnrollmentId")))
     }
+
+    fun criar(email: String, senha: String): Conta = conta(v1("signUp", login(email, senha)))
+
+    fun confirmarCodigo(p: PedeCodigo, codigo: String): Conta = conta(
+        v2(
+            "mfaSignIn:finalize",
+            JSONObject().put("mfaPendingCredential", p.pendente).put("mfaEnrollmentId", p.fator)
+                .put("totpVerificationInfo", JSONObject().put("verificationCode", codigo))
+        )
+    )
+
+    fun perfil(idToken: String): Perfil {
+        val u = v1("lookup", JSONObject().put("idToken", idToken)).getJSONArray("users").getJSONObject(0)
+        return Perfil(u.optString("email"), u.optBoolean("emailVerified"), (u.optJSONArray("mfaInfo")?.length() ?: 0) > 0)
+    }
+
+    fun enviarConfirmacao(idToken: String) {
+        v1("sendOobCode", JSONObject().put("requestType", "VERIFY_EMAIL").put("idToken", idToken))
+    }
+
+    fun trocarSenha(c: Conta, nova: String): Conta =
+        conta(v1("update", JSONObject().put("idToken", c.idToken).put("password", nova).put("returnSecureToken", true)))
+
+    fun iniciarAtivacao(idToken: String): Ativacao {
+        val s = v2("mfaEnrollment:start", JSONObject().put("idToken", idToken).put("totpEnrollmentInfo", JSONObject())).getJSONObject("totpSessionInfo")
+        return Ativacao(s.getString("sharedSecretKey"), s.getString("sessionInfo"))
+    }
+
+    fun ativar(idToken: String, a: Ativacao, codigo: String): Conta = conta(
+        v2(
+            "mfaEnrollment:finalize",
+            JSONObject().put("idToken", idToken).put("displayName", "Autenticador")
+                .put("totpVerificationInfo", JSONObject().put("sessionInfo", a.sessao).put("verificationCode", codigo))
+        )
+    )
 
     fun esqueciSenha(email: String) {
         json(

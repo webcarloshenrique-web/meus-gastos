@@ -104,6 +104,10 @@ object Prefs {
     fun confirmRead(c: Context): Boolean = sp(c).getBoolean("confirm_read", true)
     fun setConfirmRead(c: Context, v: Boolean) { sp(c).edit().putBoolean("confirm_read", v).apply() }
 
+    /** Pedir digital, rosto ou PIN para abrir o app (vem ligado). */
+    fun lock(c: Context): Boolean = sp(c).getBoolean("lock", true)
+    fun setLock(c: Context, v: Boolean) { sp(c).edit().putBoolean("lock", v).apply() }
+
     fun palette(c: Context): Int = sp(c).getInt("palette", 0)
     fun setPalette(c: Context, v: Int) { sp(c).edit().putInt("palette", v).apply() }
 }
@@ -410,9 +414,15 @@ fun Limits.checkAll(ctx: Context, db: Db) {
 
 /** Lógica central: recebe um texto de notificação e transforma em gasto ou entrada. */
 object Processor {
+    private val AVISO_CODIGO = Regex("c[óo]digo|token|senha|otp|n[ãa]o compartilhe|verifica[çc][ãa]o", RegexOption.IGNORE_CASE)
+    private val NUMERO_CURTO = Regex("(?<![\\d.,/])\\d{3}[ -]?\\d{3}(?![\\d,/])|(?<![\\d.,/])\\d{4,8}(?![\\d,/])")
+
+    /** Códigos de segurança do banco não ficam guardados na lista de textos recebidos. */
+    private fun semCodigos(s: String) = if (AVISO_CODIGO.containsMatchIn(s)) s.replace(NUMERO_CURTO, "••••") else s
+
     fun process(ctx: Context, pkg: String, title: String, text: String, time: Long = System.currentTimeMillis()) {
         val db = Db.get(ctx)
-        val full = listOf(title, text).filter { it.isNotBlank() }.joinToString(" — ")
+        val full = semCodigos(listOf(title, text).filter { it.isNotBlank() }.joinToString(" — "))
         if (db.logExists(pkg, time, full)) return // já lida
 
         val entrada = Parser.parseIncome(title, text)

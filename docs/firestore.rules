@@ -1,8 +1,29 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Só o dono da conta, com e-mail confirmado e que entrou com o código do autenticador.
+    function dono(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && 'sign_in_second_factor' in request.auth.token.firebase;
+    }
+    function texto(d, campo, max) {
+      return !(campo in d) || d[campo] == null || (d[campo] is string && d[campo].size() <= max);
+    }
+    // Só os campos que os apps usam, com tamanho limitado e horário do servidor.
+    function valido(d) {
+      return d.keys().hasOnly(['t', 'id', 'v', 'n', 'c', 'd', 'h', 'pay', 'card', 'plan', 'pn', 'pt', 'fx', 'src', 'k', 'ref',
+            'day', 'on', 'start', 'last', 'cats', 'lim', 'rules', 'alert', 'pal', 'del', 'u'])
+        && d.t in ['g', 'e', 'f', 'x', 'cfg']
+        && d.u == request.time
+        && (!('v' in d) || d.v is number)
+        && texto(d, 'n', 2000) && texto(d, 'c', 500) && texto(d, 'd', 10) && texto(d, 'h', 40)
+        && texto(d, 'card', 500) && texto(d, 'pay', 40) && texto(d, 'src', 200);
+    }
     match /users/{uid}/itens/{id} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read: if dono(uid);
+      // Apagar grava uma marca (t = 'x'); os apps nunca removem o documento.
+      allow create, update: if dono(uid) && id.matches('[A-Za-z0-9_-]{1,120}') && valido(request.resource.data);
     }
   }
 }

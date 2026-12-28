@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +88,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        Sync.migrar(this)
+        Planilha.limparExportados(this)
         val db = Db.get(this)
         Cats.load(db)
         Tema.load(this)
@@ -115,9 +118,21 @@ class MainActivity : ComponentActivity() {
                     surface = Color.White,
                 )
             ) {
-                App(start)
+                // Trancado, o app sai da tela por completo; ao voltar, reabre onde estava.
+                val estado = rememberSaveableStateHolder()
+                if (Bloqueio.trancado) TelaBloqueio() else estado.SaveableStateProvider("app") { App(start) }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Bloqueio.aoMostrar(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) Bloqueio.aoEsconder()
     }
 }
 
@@ -297,9 +312,12 @@ fun UpdateDialogHost() {
                         UpdateUi.busy = true
                         UpdateUi.status = "Baixando a nova versão…"
                         scope.launch {
-                            val f = withContext(Dispatchers.IO) { runCatching { Updater.download(ctx, info) }.getOrNull() }
+                            val r = withContext(Dispatchers.IO) { runCatching { Updater.download(ctx, info) } }
+                            val f = r.getOrNull()
                             UpdateUi.busy = false
-                            if (f == null) {
+                            if (r.exceptionOrNull() is SecurityException) {
+                                UpdateUi.status = "O arquivo baixado não é o Meus Gastos original, por isso não foi instalado."
+                            } else if (f == null) {
                                 UpdateUi.status = "Não consegui baixar. Confira a internet e tente de novo."
                             } else {
                                 UpdateUi.status = ""

@@ -24,18 +24,25 @@ object Sync {
     // ---------- Conta ----------
 
     fun email(c: Context): String = sp(c).getString("email", "") ?: ""
-    fun ligado(c: Context): Boolean = NuvemConfig.pronto && (sp(c).getString("refresh", "") ?: "").isNotBlank()
+    fun ligado(c: Context): Boolean = NuvemConfig.pronto && (sp(c).getString("entrada", "") ?: "").isNotBlank()
     fun ultima(c: Context): Long = sp(c).getLong("ultima", 0)
     fun erro(c: Context): String = sp(c).getString("erro", "") ?: ""
 
     private fun guardar(c: Context, k: Nuvem.Conta) {
-        sp(c).edit().putString("uid", k.uid).putString("email", k.email).putString("refresh", k.refresh)
-            .putString("token", k.idToken).putLong("expira", k.expiraMs).commit()
+        sp(c).edit().putString("uid", k.uid).putString("email", k.email)
+            .putString("entrada", Cofre.fechar(k.refresh)).putString("passe", Cofre.fechar(k.idToken)).putLong("expira", k.expiraMs).commit()
     }
 
-    /** Rode fora da tela principal. Lança NuvemErro/IOException se não conseguir. */
-    fun entrar(c: Context, email: String, senha: String, criar: Boolean) = synchronized(this) {
-        val k = Nuvem.entrar(email.trim(), senha, criar)
+    /** Até a versão 1.25 a entrada ficava guardada sem criptografia e sem o código: apaga e pede para entrar de novo. */
+    fun migrar(c: Context) {
+        val s = sp(c)
+        if (!s.contains("refresh") && !s.contains("token")) return
+        s.edit().remove("refresh").remove("token").remove("expira")
+            .putString("erro", NuvemErro(401, NuvemErro.SEM_CODIGO).amigavel()).commit()
+    }
+
+    /** Começa a sincronizar com a conta, depois de todos os passos da entrada (ver Acesso). */
+    fun conectar(c: Context, k: Nuvem.Conta) = synchronized(this) {
         // Outra conta: esquece os códigos da anterior para enviar tudo de novo.
         if (sp(c).getString("uid", "") != k.uid) {
             Db.get(c).writableDatabase.execSQL("DELETE FROM sync_ids")
@@ -47,18 +54,22 @@ object Sync {
 
     /** Para de sincronizar neste aparelho. Os gastos continuam aqui e na nuvem. */
     fun sair(c: Context) = synchronized(this) {
-        sp(c).edit().remove("refresh").remove("token").remove("expira").remove("erro").commit()
+        sp(c).edit().remove("entrada").remove("passe").remove("expira").remove("erro").commit()
         Unit
     }
 
     private fun conta(c: Context): Nuvem.Conta {
         val s = sp(c)
         val k = Nuvem.Conta(
-            s.getString("uid", "") ?: "", s.getString("email", "") ?: "", s.getString("refresh", "") ?: "",
-            s.getString("token", "") ?: "", s.getLong("expira", 0),
+            s.getString("uid", "") ?: "", s.getString("email", "") ?: "", Cofre.abrir(s.getString("entrada", "") ?: ""),
+            Cofre.abrir(s.getString("passe", "") ?: ""), s.getLong("expira", 0),
         )
+        if (k.refresh.isBlank()) throw NuvemErro(401, "INVALID_REFRESH_TOKEN")
         if (k.idToken.isNotBlank() && k.expiraMs > System.currentTimeMillis() + 120_000) return k
-        return Nuvem.renovar(k).also { guardar(c, it) }
+        val nova = Nuvem.renovar(k)
+        if (NuvemConfig.MFA && !nova.comCodigo) throw NuvemErro(401, NuvemErro.SEM_CODIGO)
+        guardar(c, nova)
+        return nova
     }
 
     // ---------- Quando sincronizar ----------
