@@ -51,6 +51,9 @@ const payE = p => (PAYS.find(x => x[0] === p) || [,''])[1];
 
 /* ================================================================ Armazenamento */
 let store = null;
+/** Há gasto lançado que ainda não chegou à nuvem? Sem "manter conectado" ele só existe na memória: avisa antes de fechar. */
+let porEnviar = false;
+window.addEventListener('beforeunload', e => { if (porEnviar && !manter()) e.preventDefault(); });
 /** Emoji e cor entram direto no HTML: só passa o que é mesmo emoji curto e cor. */
 const soEmoji = e => String(e ?? '').replace(/[<>&"'`=]/g, '').slice(0, 16) || '📦';
 const soCor = c => /^#[0-9a-f]{6}$/i.test(c) ? c : '#78858A';
@@ -80,6 +83,7 @@ function nuvemStore(F, db, uid) {
           if (ch.type === 'removed' || o.del) S.items.delete(ch.doc.id); else S.items.set(ch.doc.id, limpo(o));
         }
         setSync(snap.metadata.fromCache ? '○ Sem internet: envia quando voltar' : snap.metadata.hasPendingWrites ? 'Enviando…' : '✓ Sincronizado com o celular');
+        porEnviar = snap.metadata.hasPendingWrites;
         const servidor = !snap.metadata.fromCache, inicio = !S.ready && (servidor || !navigator.onLine);
         if (inicio) { S.ready = true; render(); } else if (mud.length) pedirRender();
         // Só lança gastos fixos depois de ouvir o servidor, para não repetir os do celular.
