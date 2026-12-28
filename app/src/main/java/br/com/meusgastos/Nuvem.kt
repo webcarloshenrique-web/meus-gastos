@@ -12,8 +12,8 @@ import java.net.URLEncoder
  * A chave abaixo só identifica o projeto: quem protege os dados é o login e as regras do Firestore.
  */
 object NuvemConfig {
-    var apiKey = ""
-    var projeto = ""
+    var apiKey = "AIzaSyBxzrTV_uJRLie-o08qlFnVZ6bUxccAiwQ"
+    var projeto = "meus-gastos-d9d8c"
 
     // Endereços (trocados só nos testes)
     var auth = "https://identitytoolkit.googleapis.com/v1"
