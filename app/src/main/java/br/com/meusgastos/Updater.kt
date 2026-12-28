@@ -2,7 +2,9 @@ package br.com.meusgastos
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import org.json.JSONObject
@@ -50,7 +52,12 @@ object Updater {
         null
     }
 
+    /** Só baixa do GitHub, sempre com conexão protegida. */
+    private fun confiavel(u: URL): Boolean =
+        u.protocol == "https" && (u.host == "github.com" || u.host.endsWith(".githubusercontent.com"))
+
     private fun open(address: String, hops: Int = 0): HttpURLConnection {
+        if (!confiavel(URL(address))) throw SecurityException("Endereço inesperado")
         val c = URL(address).openConnection() as HttpURLConnection
         c.instanceFollowRedirects = false
         c.connectTimeout = 15_000
@@ -73,7 +80,23 @@ object Updater {
         val c = open(info.url)
         c.inputStream.use { inp -> f.outputStream().use { out -> inp.copyTo(out) } }
         c.disconnect()
+        if (!original(ctx, f, info.version)) {
+            f.delete()
+            throw SecurityException("APK não confere")
+        }
         return f
+    }
+
+    /** O arquivo é mesmo o Meus Gastos, com a mesma assinatura do app instalado e na versão anunciada? */
+    @Suppress("DEPRECATION")
+    private fun original(ctx: Context, f: File, versao: Int): Boolean {
+        val pm = ctx.packageManager
+        val flag = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        fun assinaturas(p: android.content.pm.PackageInfo) =
+            ((if (Build.VERSION.SDK_INT >= 28) p.signingInfo?.apkContentsSigners else p.signatures) ?: emptyArray()).map { it.toCharsString() }.toSet()
+        val novo = pm.getPackageArchiveInfo(f.path, flag) ?: return false
+        val atual = assinaturas(pm.getPackageInfo(ctx.packageName, flag))
+        return novo.packageName == ctx.packageName && novo.versionCode == versao && atual.isNotEmpty() && assinaturas(novo) == atual
     }
 
     fun canInstall(ctx: Context): Boolean = ctx.packageManager.canRequestPackageInstalls()

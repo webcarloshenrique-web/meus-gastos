@@ -42,7 +42,7 @@ A chave garante que cada versão nova instale **por cima** da anterior, mantendo
 > Se perder esse arquivo, as próximas versões não vão instalar por cima.
 
 ### 2. Deixar o repositório público
-É o que permite ao app consultar se há versão nova. Só o **código** fica visível; seus gastos nunca saem do celular.
+É o que permite ao app consultar se há versão nova. Só o **código** fica visível; seus gastos não vão para o GitHub.
 
 1. **Settings → General**, role até o fim (**Danger Zone**).
 2. **Change repository visibility → Change to public** e confirme.
@@ -86,6 +86,14 @@ Como a chave mudou, o Android **não** deixa instalar por cima da versão 1:
 > Se o Play Protect bloquear a atualização, faça como na instalação: desligue, atualize, religue.
 
 Você também pode procurar manualmente em **⚙️ Ajustes → Atualização**.
+
+## Segurança
+
+- **Entrada em duas etapas:** a sincronização pede a senha e o código de 6 números de um app autenticador. Guarde a chave de reserva fora do celular: sem ela e sem o autenticador, a conta precisa ser recriada.
+- **Senhas:** mínimo de 12 caracteres, com maiúscula, minúscula, número e símbolo. Senhas comuns ou vazadas e e-mails genéricos são recusados.
+- **Bloqueio do app:** o celular pede digital, rosto ou PIN ao abrir (Ajustes).
+- **Onde ficam os gastos:** no celular. Se você ligar a sincronização, uma cópia fica no seu projeto do Firebase, do Google.
+- As regras de acesso do banco estão em `docs/firestore.rules` e são publicadas à mão no console do Firebase.
 
 ## Backup recomendado
 De vez em quando: **⚙️ Ajustes → Exportar gastos → Todos os gastos** e salve no Drive.

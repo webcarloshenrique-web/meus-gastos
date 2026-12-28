@@ -132,6 +132,8 @@ fun SettingsScreen(db: Db, pad: PaddingValues, go: (Screen) -> Unit) {
         // Sincronização com o computador
         if (NuvemConfig.pronto) item { SyncCard() }
 
+        item { BloqueioCard() }
+
         // 2) Bancos
         item {
             AppCard {

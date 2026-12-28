@@ -134,6 +134,18 @@ object Xlsx {
         z.flush()
     }
 
+    /** Lê até [max] bytes: um arquivo feito para travar o app (pequeno por fora, enorme por dentro) é recusado. */
+    fun lerAte(i: java.io.InputStream, max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val b = ByteArray(64 * 1024)
+        while (true) {
+            val n = i.read(b)
+            if (n < 0) return out.toByteArray()
+            if (out.size() + n > max) throw java.io.IOException("Arquivo grande demais")
+            out.write(b, 0, n)
+        }
+    }
+
     /** Lê a primeira aba de um .xlsx como linhas de texto. */
     fun read(bytes: ByteArray): List<List<String>> {
         val files = HashMap<String, ByteArray>()
@@ -141,7 +153,7 @@ object Xlsx {
             var e = z.nextEntry
             while (e != null) {
                 val n = e.name
-                if (n == "xl/sharedStrings.xml" || n.startsWith("xl/worksheets/sheet")) files[n] = z.readBytes()
+                if (n == "xl/sharedStrings.xml" || n.startsWith("xl/worksheets/sheet")) files[n] = lerAte(z, 40 * 1024 * 1024)
                 e = z.nextEntry
             }
         }
@@ -243,6 +255,8 @@ object Xlsx {
 // ====================================================================== CSV
 
 object CsvTable {
+    private val FORMULA = setOf<Char?>('=', '+', '-', '@', '\t', '\r')
+
     fun write(rows: List<List<Any?>>): String {
         val sb = StringBuilder("﻿")
         rows.forEach { row ->
@@ -250,7 +264,9 @@ object CsvTable {
                 when (v) {
                     null -> ""
                     is Dinheiro -> String.format(ptBR, "%.2f", v.cents / 100.0)
-                    else -> v.toString().replace(";", ",").replace("\n", " ")
+                    is Number -> v.toString()
+                    // Texto que começa com = + - @ seria executado como fórmula pelo Excel: o apóstrofo impede.
+                    else -> v.toString().replace(";", ",").replace("\n", " ").let { if (it.firstOrNull() in FORMULA) "'$it" else it }
                 }
             }).append('\n')
         }
@@ -263,7 +279,7 @@ object CsvTable {
         val lines = text.split("\r\n", "\n", "\r")
         val firstReal = lines.firstOrNull { it.isNotBlank() } ?: return emptyList()
         val sep = if (firstReal.count { it == ';' } >= firstReal.count { it == ',' }) ';' else ','
-        return lines.map { splitLine(it, sep) }
+        return lines.map { l -> splitLine(l, sep).map { if (it.length > 1 && it[0] == '\'' && it[1] in FORMULA) it.drop(1) else it } }
     }
 
     private fun decode(b: ByteArray): String = try {
@@ -432,6 +448,12 @@ object Planilha {
         return f
     }
 
+    /** Planilhas exportadas ficam em uma pasta temporária: apaga as de mais de um dia. */
+    fun limparExportados(ctx: Context) {
+        val limite = System.currentTimeMillis() - 24 * 3_600_000L
+        File(ctx.cacheDir, "exports").listFiles()?.forEach { if (it.lastModified() < limite) it.delete() }
+    }
+
     fun compartilhar(ctx: Context, f: File, assunto: String) {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
         val mime = if (f.name.endsWith(".xlsx")) MIME_XLSX else MIME_CSV
@@ -582,8 +604,11 @@ object Planilha {
      * @param substituir true = apaga antes tudo o que veio de importações anteriores com a mesma marca
      */
     fun importar(ctx: Context, db: Db, uri: Uri, fonte: String = "importado", substituir: Boolean = false): Resultado {
-        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: return Resultado(0, 0, 0, listOf("Não consegui abrir o arquivo."), false)
+        val bytes = try {
+            ctx.contentResolver.openInputStream(uri)?.use { Xlsx.lerAte(it, 10 * 1024 * 1024) }
+        } catch (_: java.io.IOException) {
+            return Resultado(0, 0, 0, listOf("Não consegui ler o arquivo (o limite é 10 MB)."), false)
+        } ?: return Resultado(0, 0, 0, listOf("Não consegui abrir o arquivo."), false)
         val rows = try {
             lerTabela(bytes)
         } catch (_: Exception) {
