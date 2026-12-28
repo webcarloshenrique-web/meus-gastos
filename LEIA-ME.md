@@ -42,7 +42,7 @@ A chave garante que cada versão nova instale **por cima** da anterior, mantendo
 > Se perder esse arquivo, as próximas versões não vão instalar por cima.
 
 ### 2. Deixar o repositório público
-É o que permite ao app consultar se há versão nova. Só o **código** fica visível; seus gastos nunca saem do celular.
+É o que permite ao app consultar se há versão nova. Só o **código** fica visível; seus gastos não vão para o GitHub.
 
 1. **Settings → General**, role até o fim (**Danger Zone**).
 2. **Change repository visibility → Change to public** e confirme.
